@@ -67,6 +67,7 @@
 // ===== Paste your Google Apps Script Web app URL here =====
 const ENDPOINT = "https://script.google.com/macros/s/AKfycbyjZnIuD51DIq64nT3cHkN-LkBYDL3i0mCrlQQegzRPyNZfBlGZYtRwTroD6gLk3k_s/exec";
 // ===========================================================
+const APP_KEY = "myf-log-v1";   // must match APP_KEY in Code.gs
 
 const $ = id => document.getElementById(id);
 const store = {
@@ -74,6 +75,11 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
 };
 let lastId = null;
+let DEVICE = store.get("device", "");
+if (!/^[a-z0-9]{8,40}$/.test(DEVICE)) {
+  DEVICE = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => (b % 36).toString(36)).join("");
+  store.set("device", DEVICE);
+}
 
 $("reporter").value = store.get("reporter", "");
 $("reporter").addEventListener("change", e => store.set("reporter", e.target.value.trim()));
@@ -93,7 +99,7 @@ function getPosition() {
 async function send(payload) {
   // text/plain avoids a CORS preflight; Apps Script accepts it.
   await fetch(ENDPOINT, { method: "POST", mode: "no-cors",
-    headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload) });
+    headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ ...payload, key: APP_KEY, device: DEVICE }) });
 }
 
 function queue() { return store.get("queue", []); }
@@ -129,7 +135,7 @@ async function report(type) {
     type, iso: now.toISOString(),
     local: now.toLocaleString([], { weekday:"short", month:"numeric", day:"numeric", hour:"numeric", minute:"2-digit" }),
     lat: c ? +c.latitude.toFixed(5) : null, lon: c ? +c.longitude.toFixed(5) : null,
-    acc: c ? c.accuracy : null, reporter: store.get("reporter", ""), ua: navigator.userAgent
+    acc: c ? c.accuracy : null, reporter: store.get("reporter", "")
   };
   try { await send(r); status(`✅ Saved: ${type === "noise" ? "Noise" : "Exhaust smell"} at ${r.local}${c ? "" : " (location unavailable)"}`); }
   catch { store.set("queue", [...queue(), r]); status("📶 No connection — saved on this phone, will upload later."); }
