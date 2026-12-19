@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#111418">
+<title>Airport Log</title>
+<style>
+  :root { --bg:#111418; --fg:#f2f4f6; --muted:#9aa3ad; --noise:#3b6fd8; --smell:#c9772b; --card:#1c2128; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+         font:16px/1.4 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif;
+         min-height:100dvh; display:flex; flex-direction:column;
+         padding:max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); }
+  h1 { font-size:18px; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:14px; margin:0 0 16px; }
+  .buttons { flex:1; display:flex; flex-direction:column; gap:16px; }
+  button.big { flex:1; min-height:150px; border:0; border-radius:20px; color:#fff;
+               font-size:28px; font-weight:700; display:flex; flex-direction:column;
+               align-items:center; justify-content:center; gap:6px; cursor:pointer; }
+  button.big small { font-size:15px; font-weight:400; opacity:.85; }
+  button.big:active { transform:scale(.98); filter:brightness(1.15); }
+  button.big:disabled { opacity:.5; }
+  #noise { background:var(--noise); }
+  #smell { background:var(--smell); }
+  #status { min-height:48px; margin:14px 0 6px; padding:12px; border-radius:12px;
+            background:var(--card); font-size:15px; display:none; }
+  #status.show { display:block; }
+  #noteRow { display:none; gap:8px; margin-top:8px; }
+  #noteRow.show { display:flex; }
+  #noteRow input { flex:1; padding:10px; border-radius:10px; border:1px solid #333a44;
+                   background:#0c0f12; color:var(--fg); font-size:16px; }
+  #noteRow button, .small-btn { padding:10px 14px; border-radius:10px; border:0;
+                   background:#2c333d; color:var(--fg); font-size:15px; }
+  details { margin-top:12px; color:var(--muted); font-size:14px; }
+  details input { width:100%; padding:10px; margin:6px 0; border-radius:10px;
+                  border:1px solid #333a44; background:#0c0f12; color:var(--fg); font-size:16px; }
+  ul { padding-left:18px; margin:6px 0; }
+</style>
+</head>
+<body>
+  <h1>Montgomery-Gibbs neighbor log</h1>
+  <p class="sub">Tap when you hear or smell it. Time and location are saved automatically.</p>
+
+  <div class="buttons">
+    <button class="big" id="noise">🔊 Noise<small>loud plane, jet, helicopter</small></button>
+    <button class="big" id="smell">💨 Exhaust smell<small>fuel / exhaust odor</small></button>
+  </div>
+
+  <div id="status"></div>
+  <div id="noteRow">
+    <input id="note" placeholder="Optional detail (e.g. jet, lasted 5 min)" maxlength="300">
+    <button id="saveNote">Add</button>
+  </div>
+
+  <details>
+    <summary>Settings &amp; my recent reports</summary>
+    <label>Your name or initials (optional, saved on this phone)
+      <input id="reporter" maxlength="40" autocomplete="nickname">
+    </label>
+    <div id="pending"></div>
+    <ul id="recent"></ul>
+  </details>
+
+<script>
+// ===== Paste your Google Apps Script Web app URL here =====
+const ENDPOINT = "https://script.google.com/macros/s/AKfycbyjZnIuD51DIq64nT3cHkN-LkBYDL3i0mCrlQQegzRPyNZfBlGZYtRwTroD6gLk3k_s/exec";
+// ===========================================================
+
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+let lastId = null;
+
+$("reporter").value = store.get("reporter", "");
+$("reporter").addEventListener("change", e => store.set("reporter", e.target.value.trim()));
+
+function status(msg) { const s = $("status"); s.textContent = msg; s.classList.add("show"); }
+
+function getPosition() {
+  return new Promise(resolve => {
+    if (!navigator.geolocation) return resolve(null);
+    navigator.geolocation.getCurrentPosition(
+      p => resolve(p.coords),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
+  });
+}
+
+async function send(payload) {
+  // text/plain avoids a CORS preflight; Apps Script accepts it.
+  await fetch(ENDPOINT, { method: "POST", mode: "no-cors",
+    headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload) });
+}
+
+function queue() { return store.get("queue", []); }
+async function flush() {
+  const q = queue(); const left = [];
+  for (const item of q) { try { await send(item); } catch { left.push(item); } }
+  store.set("queue", left);
+  $("pending").textContent = left.length ? `${left.length} report(s) waiting to upload — will retry automatically.` : "";
+}
+
+function remember(r) {
+  const list = store.get("recent", []);
+  list.unshift({ t: r.local, type: r.type, loc: r.lat != null });
+  store.set("recent", list.slice(0, 20));
+  renderRecent();
+}
+function renderRecent() {
+  const ul = $("recent"); ul.textContent = "";
+  for (const r of store.get("recent", [])) {
+    const li = document.createElement("li");
+    li.textContent = `${r.t} — ${r.type === "noise" ? "Noise" : "Exhaust smell"}${r.loc ? "" : " (no location)"}`;
+    ul.appendChild(li);
+  }
+}
+
+async function report(type) {
+  const now = new Date();   // time of the tap, before waiting on GPS
+  const btns = [$("noise"), $("smell")]; btns.forEach(b => b.disabled = true);
+  status("Getting location…");
+  const c = await getPosition();
+  const r = {
+    id: now.getTime().toString(36) + Math.random().toString(36).slice(2, 6),
+    type, iso: now.toISOString(),
+    local: now.toLocaleString([], { weekday:"short", month:"numeric", day:"numeric", hour:"numeric", minute:"2-digit" }),
+    lat: c ? +c.latitude.toFixed(5) : null, lon: c ? +c.longitude.toFixed(5) : null,
+    acc: c ? c.accuracy : null, reporter: store.get("reporter", ""), ua: navigator.userAgent
+  };
+  try { await send(r); status(`✅ Saved: ${type === "noise" ? "Noise" : "Exhaust smell"} at ${r.local}${c ? "" : " (location unavailable)"}`); }
+  catch { store.set("queue", [...queue(), r]); status("📶 No connection — saved on this phone, will upload later."); }
+  lastId = r.id; remember(r);
+  $("note").value = ""; $("noteRow").classList.add("show");
+  btns.forEach(b => b.disabled = false);
+  flush();
+}
+
+$("noise").onclick = () => report("noise");
+$("smell").onclick = () => report("smell");
+$("saveNote").onclick = async () => {
+  const note = $("note").value.trim(); if (!note || !lastId) return;
+  const p = { kind: "note", id: lastId, note };
+  try { await send(p); status("✅ Detail added."); } catch { store.set("queue", [...queue(), p]); }
+  $("noteRow").classList.remove("show");
+};
+
+if (!ENDPOINT.startsWith("https://")) status("Setup needed: paste the Web app URL into ENDPOINT.");
+renderRecent(); flush();
+window.addEventListener("online", flush);
+</script>
+</body>
+</html>
