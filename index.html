@@ -97,9 +97,9 @@ function getPosition() {
 }
 
 async function send(payload) {
-  // text/plain avoids a CORS preflight; Apps Script accepts it.
-  await fetch(ENDPOINT, { method: "POST", mode: "no-cors",
-    headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ ...payload, key: APP_KEY, device: DEVICE }) });
+  // Sent as a GET with the report in the URL; Apps Script handles this reliably.
+  const d = encodeURIComponent(JSON.stringify({ ...payload, key: APP_KEY, device: DEVICE }));
+  await fetch(ENDPOINT + "?d=" + d, { method: "GET", mode: "no-cors", cache: "no-store" });
 }
 
 function queue() { return store.get("queue", []); }
